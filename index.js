@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════
 // §HEADER
 // EcomModa — Order Item Remover Worker
-// Version: 1.5.1
+// Version: 1.6.0
 // Tier: 1 — Shopify order editing (removes an unfulfilled line item; irreversible
 //           in the sense that Shopify keeps no "undo" — the item can only be
 //           re-added manually afterward). Never restocks — mandatory S1/reason
@@ -9,6 +9,17 @@
 // Cloudflare Worker ES Module
 // skills: ecommoda-worker-builder v3.7.1 · shopify-graphql-helper v1.0.0 ·
 //         ecommoda-order-lifecycle v1.1.0 · ecommoda-constants v3.1.0 (24-09-2026)
+//
+// CHANGELOG v1.6.0 (30-11-2026 · طلب أحمد):
+//   - 🔴 حذف منتج من أوردر **مرفوع على بوسطة (S1)** بقى بيلغي الشحنة ويمسح علاماتها:
+//     ① إلغاء الشحنة عند بوسطة (`terminateDelivery` — نفس منطق Bosta-Orders-Upload)
+//     ② حذف البند ③ مسح التاج `Bosta_Uploaded_S1` ④ مسح `custom.bosta_tracking_number_s1`.
+//     الإلغاء **قبل** الحذف (الإلغاء بيتكرر بأمان، والحذف مالوش رجعة) — فشله = `409` وصفر لمسة.
+//   - تاج من غير رقم تتبع = `409` (مش هنعرف نلغي). `BOSTA_API_KEY` ناقص + الأوردر مرفوع = `409`.
+//   - ⛔ S1 بس. S2 (استرجاع/استبدال) موقوف بقرار أحمد — راجع «مسائل مفتوحة» في CLAUDE.md.
+//   - ⛔ الميتافيلد القديم `custom.bosta_tracking_number` متجاهَل بقرار (أحمد هيمسحه من المتجر).
+//   - `lookup_order` بيرجّع `bostaUpload` عشان الواجهة تحذّر قبل التأكيد.
+//   - Secret جديد: `BOSTA_API_KEY` (نفس قيمة bosta-orders-upload-worker). `diag` بيفحصه.
 //
 // CHANGELOG v1.5.1:
 //   - 🟢 `search` و`sku` في get_logs* بقوا بيقبلوا **قيم متعددة بفاصلة (OR)** — توكنز فلتر النص
@@ -59,7 +70,7 @@
 // ══════════════════════════════════════════════════════════════════
 // §CONSTANTS
 // ══════════════════════════════════════════════════════════════════
-const WORKER_VERSION = '1.5.1';
+const WORKER_VERSION = '1.6.0';
 const TOOL_NAME       = 'order_item_remover'; // ⚠️ REGISTER in ecommoda-constants §7
                                                 //    BEFORE first deploy — see README/handoff notes.
 const API_VERSION     = '2026-01';
@@ -91,6 +102,14 @@ const S1_VALID_SOURCES_FOR_PENDING_EDIT = new Set(['Confirmed', 'Ready', S1_PEND
 // ⛔ متغيّرش القيمة دي من غير ما تتأكد إنها في `choices` — والحارس تحت
 // (§PREFLIGHT) بيمنع الحذف بالكامل لو اتغيّرت لقيمة مش موجودة.
 const CANCEL_MANUAL_REASON_VALUE = 'المنتج غير متوفر';
+
+// ── §BOSTA-UPLOADED (v1.6.0) — علامات «الأوردر مرفوع على بوسطة» (S1 بس) ──
+// مصدرها `Bosta-Orders-Upload/index.js` (UPLOAD_TAG_BY_JOB · MF_TRACKING_S1) —
+// أي تغيير هناك لازم يتعمل هنا. ⛔ S2 (`Bosta_Uploaded_S2` / `_s2`) موقوف بقرار.
+// ⛔ الميتافيلد القديم `custom.bosta_tracking_number` متجاهَل عمدًا.
+const BOSTA_BASE        = 'https://app.bosta.co/api/v2';
+const BOSTA_TAG_S1      = 'Bosta_Uploaded_S1';
+const BOSTA_TRACKING_KEY = 'bosta_tracking_number_s1';
 
 // ══════════════════════════════════════════════════════════════════
 // §LOG-REG — الحارس الديناميكي لقيم اللوج (الطبقة ٥ · ecommoda-worker-builder
@@ -180,6 +199,7 @@ function getCORS(request) {
 // مالهاش أي علاقة بالسبب.
 const ENV_REQUIRED = {
   shopify: ['SHOP_DOMAIN', 'CLIENT_ID', 'CLIENT_SECRET'],
+  bosta:   ['BOSTA_API_KEY'],
 };
 
 function assertEnv(env, ...groups) {
@@ -571,7 +591,9 @@ const ORDER_FIELDS = `
   closed
   displayFinancialStatus
   displayFulfillmentStatus
+  tags
   manualStatusMetafield: metafield(namespace: "custom", key: "manual_status") { value }
+  bostaTrackingS1: metafield(namespace: "custom", key: "bosta_tracking_number_s1") { value }
   customer { displayName phone }
   totalPriceSet { shopMoney { amount currencyCode } }
   lineItems(first: 50) {
@@ -628,9 +650,21 @@ function mapOrder(order) {
   else if (order.closed)      orderBlockReason = 'الأوردر مقفول (closed)';
   else if (!financialOk)      orderBlockReason = `الأداة تعمل فقط على أوردرات غير مدفوعة أونلاين (financial status الحالي: ${order.displayFinancialStatus || 'فارغ'})`;
 
+  // 🔴 مرفوع على بوسطة (S1) = تاج أو رقم تتبع. نفس حارس الرفع المكرر في أداة الرفع.
+  const tracking = String(order.bostaTrackingS1?.value ?? '').trim() || null;
+  const hasTag = Array.isArray(order.tags) && order.tags.includes(BOSTA_TAG_S1);
+  const bostaUpload = {
+    uploaded: !!(tracking || hasTag),
+    tracking,
+    hasTag,
+    // تاج من غير رقم (أو رقم مش أرقام) = مش هنعرف نلغي الشحنة → الحذف بيتمنع
+    cannotCancel: !!(tracking || hasTag) && !(tracking && /^\d+$/.test(tracking)),
+  };
+
   return {
     id: order.id,
     numericId: numericIdFromGid(order.id),
+    bostaUpload,
     name: order.name,
     displayFinancialStatus: order.displayFinancialStatus || '',
     displayFulfillmentStatus: order.displayFulfillmentStatus || '',
@@ -734,6 +768,69 @@ async function removeLineItem(env, token, { orderGid, lineItemGid, restock, noti
   actions.push('تأكيد الحذف على الأوردر (Commit)');
 
   return { calculatedOrderId, removedTitle: match.title, removedSku: match.sku, committedOrder, actions };
+}
+
+// ─── §BOSTA::terminateDelivery (v1.6.0) ───
+// نسخة من `Bosta-Orders-Upload/index.js §BOSTA::terminateDelivery`.
+// 🔴 بالـ trackingNumber (مسار الـ _id بيرجّع 404). `Authorization` = مفتاح خام بلا Bearer.
+// 🔴 الإلغاء المكرر نجاح: 404 + errorCode 1066 = «اتلغت خلاص».
+async function terminateDelivery(env, trackingNumber) {
+  const tn = String(trackingNumber ?? '').trim();
+  if (!/^\d+$/.test(tn)) return { ok: false, status: 0, message: 'رقم التتبع فاضي أو غير صالح' };
+  let resp, text;
+  try {
+    resp = await fetch(`${BOSTA_BASE}/deliveries/business/${encodeURIComponent(tn)}/terminate`, {
+      method: 'DELETE',
+      headers: { 'Authorization': env.BOSTA_API_KEY, 'Content-Type': 'application/json' },
+    });
+    text = await resp.text();
+  } catch (e) {
+    return { ok: false, status: 0, message: `فشل الاتصال ببوسطة — ${e.message}` };
+  }
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { /* نص خام */ }
+  if (resp.ok) return { ok: true, status: resp.status, alreadyGone: false };
+  const errorCode = body?.errorCode != null ? String(body.errorCode) : null;
+  if (resp.status === 404 && errorCode === '1066') return { ok: true, status: resp.status, alreadyGone: true };
+  return {
+    ok: false, status: resp.status, errorCode,
+    message: body?.message || body?.error || text.slice(0, 200) || `HTTP ${resp.status}`,
+  };
+}
+
+// ─── §SHOPIFY::clearBostaUploadMarks (v1.6.0) ───
+// نفس عقد `clear_upload_marks` في أداة الرفع: mutation منفصلة لكل واحد، والتأكيد
+// من الـ payload الراجع مش من `userErrors:[]` لوحدها. **مابترميش** — الحذف اتنفّذ
+// خلاص ومالوش رجعة، فالفشل بيتبلّغ كـ warning.
+async function clearBostaUploadMarks(env, token, orderGid) {
+  let tagCleared = false, tagError = null, mfCleared = false, mfError = null;
+  try {
+    const d = await shopifyGQL(env, token,
+      `mutation RemoveTag($id: ID!, $tags: [String!]!) {
+         tagsRemove(id: $id, tags: $tags) { node { id } userErrors { field message } }
+       }`, { id: orderGid, tags: [BOSTA_TAG_S1] }, 'tagsRemove');
+    const r = d?.data?.tagsRemove;
+    const errs = r?.userErrors || [];
+    if (errs.length) throw new Error(errs.map(e => e.message).join(' | '));
+    if (!r?.node?.id) throw new Error('شوبيفاي ما أكدتش مسح التاج');
+    tagCleared = true;
+  } catch (e) { tagError = e.message; }
+  try {
+    const d = await shopifyGQL(env, token,
+      `mutation DeleteMf($metafields: [MetafieldIdentifierInput!]!) {
+         metafieldsDelete(metafields: $metafields) {
+           deletedMetafields { key namespace ownerId }
+           userErrors { field message }
+         }
+       }`, { metafields: [{ ownerId: orderGid, namespace: 'custom', key: BOSTA_TRACKING_KEY }] }, 'metafieldsDelete');
+    const r = d?.data?.metafieldsDelete;
+    const errs = r?.userErrors || [];
+    if (errs.length) throw new Error(errs.map(e => e.message).join(' | '));
+    const ok = (r?.deletedMetafields || []).some(m => m.key === BOSTA_TRACKING_KEY && m.ownerId === orderGid);
+    if (!ok) throw new Error(`شوبيفاي ما أكدتش مسح custom.${BOSTA_TRACKING_KEY}`);
+    mfCleared = true;
+  } catch (e) { mfError = e.message; }
+  return { tagCleared, tagError, mfCleared, mfError };
 }
 
 // ─── §SHOPIFY::updateOrderStatusMetafields ───
@@ -904,6 +1001,53 @@ async function handleRemoveItem(request, env) {
     }, 409, request);
   }
 
+  // ─── §BOSTA-CANCEL (v1.6.0 · أحمد 30-11-2026) — أوردر مرفوع على بوسطة (S1) ───
+  // 🔴 الإلغاء **قبل** الحذف: إلغاء بوسطة بيتكرر بأمان (`alreadyGone`) والحذف مالوش
+  // رجعة. أي فشل هنا = `409` وصفر لمسة على الأوردر. ⛔ S1 بس (S2 موقوف بقرار).
+  const bu = orderBefore.bostaUpload;
+  const bostaInfo = { uploaded: bu.uploaded, tracking: bu.tracking, cancelled: false, alreadyGone: false };
+  if (bu.uploaded) {
+    // stage دايمًا 'preflight' (المفردات المسجّلة) — التمييز في extra.bostaStage
+    const blockLog = async (notes, bostaStage, error = null, t = null) => writeLog(env.DB, {
+      tool: TOOL_NAME, type: 'remove_failed', employee,
+      orderId: orderBefore.numericId, orderName: orderBefore.name,
+      sku: target.sku, productTitle: target.title, notes,
+      extra: {
+        orderGid: orderId, lineItemGid: lineItemId, blocked: true, stage: 'preflight',
+        bostaStage, bosta: bostaInfo, error,
+        bostaStatus: t?.status ?? null, bostaErrorCode: t?.errorCode || null,
+      },
+    }).catch(() => {});
+    if (bu.cannotCancel) {
+      const msg = bu.tracking
+        ? `رقم التتبع على الأوردر مش صالح ("${bu.tracking}")`
+        : `الأوردر عليه تاج ${BOSTA_TAG_S1} بس مفيش رقم تتبع في custom.${BOSTA_TRACKING_KEY}`;
+      await blockLog(`تم إلغاء الحذف قبل تنفيذه — ${msg}`, 'no_tracking');
+      return json({
+        ok: false, status: 'error', blocked: true, stage: 'preflight',
+        error: `تم إلغاء العملية بالكامل — لم يتم حذف أي بند. الأوردر مرفوع على بوسطة لكن ${msg}، فالأداة مش قادرة تلغي الشحنة. ألغِ الشحنة يدويًا من داشبورد بوسطة وامسح علامات الرفع، أو راجع الأوردر.`,
+      }, 409, request);
+    }
+    if (!env.BOSTA_API_KEY || !String(env.BOSTA_API_KEY).trim()) {
+      await blockLog('تم إلغاء الحذف قبل تنفيذه — BOSTA_API_KEY غير مضبوط على الـ Worker', 'no_api_key');
+      return json({
+        ok: false, status: 'error', blocked: true, stage: 'preflight',
+        error: 'تم إلغاء العملية بالكامل — الأوردر مرفوع على بوسطة والـ Worker مالوش BOSTA_API_KEY عشان يلغي الشحنة. (شغّل ?action=diag)',
+      }, 409, request);
+    }
+    const t = await terminateDelivery(env, bu.tracking);
+    if (!t.ok) {
+      await blockLog(`تم إلغاء الحذف قبل تنفيذه — فشل إلغاء شحنة بوسطة ${bu.tracking}: ${t.message}`,
+        'terminate_failed', t.message, t);
+      return json({
+        ok: false, status: 'error', blocked: true, stage: 'preflight',
+        error: `تم إلغاء العملية بالكامل — لم يتم حذف أي بند. فشل إلغاء شحنة بوسطة ${bu.tracking}: ${t.message}`,
+      }, 409, request);
+    }
+    bostaInfo.cancelled = !t.alreadyGone;
+    bostaInfo.alreadyGone = !!t.alreadyGone;
+  }
+
   const note = `Removed via EcomModa Order Item Remover by ${employee}` + (staffNote ? ` — ${staffNote}` : '');
 
   let result;
@@ -928,7 +1072,18 @@ async function handleRemoveItem(request, env) {
       metaOutcome.error = metaErr.message;
       result.actions.push(`⚠️ تعذّر تحديث ميتافيلدات الحالة/السبب: ${metaErr.message}`);
     }
-    const status = (metaOutcome.error || !metaOutcome.statusUpdated) ? 'warning' : 'success';
+
+    // ─── مسح علامات الرفع (تاج + رقم تتبع) — بعد الحذف. الفشل = warning ───
+    let marks = null;
+    if (bu.uploaded) {
+      marks = await clearBostaUploadMarks(env, token, orderId);
+      bostaInfo.tagCleared = marks.tagCleared; bostaInfo.mfCleared = marks.mfCleared;
+      result.actions.push(`${bostaInfo.alreadyGone ? 'شحنة بوسطة ' + bu.tracking + ' كانت ملغية خلاص' : 'إلغاء شحنة بوسطة ' + bu.tracking}`);
+      result.actions.push(marks.tagCleared ? `مسح التاج ${BOSTA_TAG_S1}` : `⚠️ تعذّر مسح التاج ${BOSTA_TAG_S1}: ${marks.tagError}`);
+      result.actions.push(marks.mfCleared ? `مسح custom.${BOSTA_TRACKING_KEY}` : `⚠️ تعذّر مسح custom.${BOSTA_TRACKING_KEY}: ${marks.mfError}`);
+    }
+    const marksFailed = !!marks && !(marks.tagCleared && marks.mfCleared);
+    const status = (metaOutcome.error || !metaOutcome.statusUpdated || marksFailed) ? 'warning' : 'success';
 
     let message = `تم حذف "${target.title}" من الأوردر ${orderBefore.name}`;
     if (status === 'warning') {
@@ -937,6 +1092,14 @@ async function handleRemoveItem(request, env) {
         : ` — ⚠️ لم يتم تحديث الحالة (الانتقال من "${orderBefore.manualStatus || '—'}" غير مسموح) — تم تحديث سبب الإلغاء فقط`;
     } else {
       message += ` — تم تحديث الحالة إلى "${S1_PENDING_EDIT}" وسبب الإلغاء إلى "${CANCEL_MANUAL_REASON_VALUE}"`;
+    }
+    if (bu.uploaded) {
+      message += bostaInfo.alreadyGone
+        ? ` — شحنة بوسطة ${bu.tracking} كانت ملغية خلاص`
+        : ` — اتلغت شحنة بوسطة ${bu.tracking}`;
+      message += marksFailed
+        ? ` — ⚠️ تعذّر مسح علامات الرفع (${[!marks.tagCleared && 'التاج: ' + marks.tagError, !marks.mfCleared && 'رقم التتبع: ' + marks.mfError].filter(Boolean).join(' · ')}) — امسحها يدويًا قبل إعادة الرفع`
+        : ' ومسح التاج ورقم التتبع';
     }
 
     let logged = true;
@@ -953,6 +1116,8 @@ async function handleRemoveItem(request, env) {
           restock: false, notifyCustomer: !!notifyCustomer,
           actions: result.actions, calculatedOrderId: result.calculatedOrderId,
           result: status, statusUpdated: metaOutcome.statusUpdated, statusUpdateError: metaOutcome.error,
+          bosta: bostaInfo,
+          ...(marks ? { tagError: marks.tagError, mfError: marks.mfError } : {}),
         },
       });
     } catch (e) { logged = false; }
@@ -983,10 +1148,15 @@ async function handleRemoveItem(request, env) {
       orderId: orderBefore.numericId, orderName: orderBefore.name,
       sku: target.sku, productTitle: target.title,
       notes: `فشل حذف "${target.title}" — ${err.message}`,
-      extra: { orderGid: orderId, lineItemGid: lineItemId, restock: !!restock, error: err.message },
+      extra: { orderGid: orderId, lineItemGid: lineItemId, restock: !!restock, error: err.message, bosta: bostaInfo },
     }).catch(() => {});
 
-    return json({ ok: false, status: 'error', error: err.message }, 500, request);
+    // ⚠️ لو الشحنة اتلغت قبل الفشل، بيتقال صراحةً — الأوردر لسه فيه البند والعلامات
+    // (التاج/الرقم) لسه عليه، وإعادة المحاولة آمنة (الإلغاء المكرر = alreadyGone).
+    const bostaNote = (bostaInfo.cancelled || bostaInfo.alreadyGone)
+      ? ` — ⚠️ شحنة بوسطة ${bostaInfo.tracking} اتلغت قبل الفشل. البند لسه على الأوردر والعلامات لسه عليه؛ أعد المحاولة (الإلغاء المكرر آمن).`
+      : '';
+    return json({ ok: false, status: 'error', error: err.message + bostaNote }, 500, request);
   }
 }
 
@@ -997,12 +1167,14 @@ async function handleDiag(request, env) {
   try { assertEnv(env, 'shopify'); checks.envAssert = 'ok'; }
   catch (e) { checks.envAssert = `FAILED: ${e.message}`; }
   checks.envKeys = Object.fromEntries(
-    ['SHOP_DOMAIN', 'CLIENT_ID', 'CLIENT_SECRET', 'WORKER_SECRET'].map(k => [k, env[k] ? `set (${String(env[k]).length} chars)` : 'MISSING'])
+    ['SHOP_DOMAIN', 'CLIENT_ID', 'CLIENT_SECRET', 'WORKER_SECRET', 'BOSTA_API_KEY'].map(k => [k, env[k] ? `set (${String(env[k]).length} chars)` : 'MISSING'])
   );
   // بصمة السر — لازم تطابق باقي أعضاء مجموعة `warehouse_ops`
   // (order-printer-worker · orders-packing-checker-worker). اختلافها = المجموعة مكسورة.
   checks.secretFingerprint = await secretFingerprint(env.WORKER_SECRET);
   checks.secretGroup       = 'warehouse_ops';
+  // v1.6.0 — بدونه الحذف بيتمنع (409) على أي أوردر مرفوع على بوسطة.
+  checks.bostaApiKey = env.BOSTA_API_KEY ? `ok (set, ${String(env.BOSTA_API_KEY).length} chars)` : 'FAILED: BOSTA_API_KEY غير مضبوط — حذف منتج من أوردر مرفوع على بوسطة هيتمنع';
   try {
     const token = await getAccessToken(env);
     checks.oauth = 'ok';

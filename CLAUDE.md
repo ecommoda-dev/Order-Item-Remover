@@ -2,11 +2,11 @@
 
 > 🗑️ **18-11-2026 — الواجهة المستقلة (`index.html`) اتحذفت بقرار أحمد.** الريبو بقى **Worker فقط**، والواجهة الوحيدة `Order-Item-Remover.html` في `Warehouse-Operations-Center`. رابط GitHub Pages القديم بيدّي `404` **بلا إعادة توجيه**، ومفيش نقطة رجوع مستقلة. ⚠️ أي ذكر تحت لـ«الواجهة المستقلة» / `index.html` / «نقطة رجوع» / «مجمّدة» بيوصف الوضع **قبل الحذف** (تاريخي) — وأي تعديل واجهة بيتعمل في الهب بس.
 
-![version](https://img.shields.io/badge/version-v1.5.1-blue)
+![version](https://img.shields.io/badge/version-v1.6.0-blue)
 
 **بتعمل إيه:** حذف منتج واحد لسه Unfulfilled بالكامل من أوردر COD غير مسدد، بدل إلغاء الأوردر كله.
 **مين بيستخدمها:** خدمة العملاء / إدارة الأوردرات
-**الإصدار:** Worker `v1.5.1` · الواجهة (الهب) `v1.75.0` · `MIN_WORKER_VERSION = 1.4.0`
+**الإصدار:** Worker `v1.6.0` · الواجهة (الهب) `v1.83.0` · `MIN_WORKER_VERSION = 1.6.0` (في الهب: `remover.min`)
 
 ## الروابط
 
@@ -51,13 +51,36 @@ type  : remove_item · remove_failed · login · logout
 > (`ecommoda-constants` §2). **مفيش رفض كتابة أبدًا.** المصدر: `log-values.json`
 > جنب `index.js` — `node check-log-values.mjs` لازم يعدّي `exit 0` قبل أي تسليم.
 
+## 🔴 أوردر مرفوع على بوسطة (S1) — إلغاء الشحنة ومسح العلامات (v1.6.0 · أحمد 30-11-2026)
+
+لو الأوردر عليه تاج `Bosta_Uploaded_S1` **أو** رقم تتبع في `custom.bosta_tracking_number_s1` (نفس حارس الرفع المكرر في `Bosta-Orders-Upload`)، `remove_item` بيعمل بالترتيب ده:
+
+```
+① §PREFLIGHT (تعريفات الميتافيلد) — زي ما هو
+② إلغاء شحنة بوسطة  DELETE app.bosta.co/api/v2/deliveries/business/{tracking}/terminate
+   (404 + errorCode 1066 = اتلغت خلاص = نجاح)        ← فشله = 409 وصفر لمسة
+③ حذف البند (orderEditCommit — مالوش رجعة)
+④ مسح التاج Bosta_Uploaded_S1 + مسح custom.bosta_tracking_number_s1  (mutation منفصلة لكل واحد)
+⑤ الحالة/السبب (Pending Edit + المنتج غير متوفر) — زي ما هو
+```
+
+- 🔴 **الإلغاء قبل الحذف** — الإلغاء بيتكرر بأمان (`alreadyGone`) والحذف مالوش رجعة. لو الحذف وقع بعد الإلغاء، الرسالة بتقول إن الشحنة اتلغت وإعادة المحاولة آمنة.
+- 🔴 **`409` بصفر كتابة** (stage `preflight`، والتمييز في `extra.bostaStage`): `terminate_failed` (بوسطة رفضت — مفروض مستحيلة لأن الأوردر Unfulfilled) · `no_tracking` (تاج من غير رقم تتبع صالح — مش هنعرف نلغي) · `no_api_key`.
+- فشل مسح التاج/الرقم بعد الحذف = `warning` (الحذف اتنفّذ) — والرسالة بتقول إيه اللي لسه ممسوح.
+- ✅ `lookup_order` بيرجّع `order.bostaUpload { uploaded, tracking, hasTag, cannotCancel }` والواجهة بتعرض تحذير في نافذة التأكيد.
+- 📊 التسجيل: حقول `extra.bosta` (`tracking` · `cancelled` · `alreadyGone` · `tagCleared` · `mfCleared`) على صف `remove_item`/`remove_failed` — **مفيش `type` جديد** ومفيش صف تحت `bosta_orders_upload` (قرار أحمد).
+- 🔑 **Secret جديد: `BOSTA_API_KEY`** (نفس قيمة `bosta-orders-upload-worker`). Authorization خام بلا `Bearer`. `?action=diag` بيفحصه (`bostaApiKey`).
+- ⛔ **الكود منسوخ** من `Bosta-Orders-Upload/index.js` (`terminateDelivery` · اسم التاج · مفتاح الميتافيلد) — أي تغيير هناك يتعمل هنا.
+- ⛔ **الميتافيلد القديم `custom.bosta_tracking_number` متجاهَل بقرار** (أحمد هيمسحه من المتجر).
+- ⚠️ **ما اتجرّبش على بوسطة/شوبيفاي حقيقيين** — اتقاس على fetch مزيّف (٦ حالات: بلا رفع · مرفوع · ملغية خلاص · فشل الإلغاء · تاج بلا رقم · مفتاح ناقص). أول أوردر حقيقي بعد النشر هو الاختبار.
+
 ## المضبوط فعليًا في الداشبورد
 
 > اللي **متظبط بالفعل** — مش اللي المفروض يكون. يتحدّث بعد الربط والتحقق (§11).
 
 ```
 Bindings : DB → ecommoda-dev-logs                     ← لسه محتاج تحقق بعد الربط
-Secrets  : WORKER_SECRET · CLIENT_ID · CLIENT_SECRET   ← WORKER_SECRET = قيمة مجموعة warehouse_ops (اتوحّدت واتجرّبت 05-09-2026)
+Secrets  : WORKER_SECRET · CLIENT_ID · CLIENT_SECRET · BOSTA_API_KEY ← WORKER_SECRET = قيمة مجموعة warehouse_ops (اتوحّدت واتجرّبت 05-09-2026)
 Vars     : SHOP_DOMAIN                                 ← من [vars] في wrangler.toml — بيتطبّق مع Workers Builds
 Build watch paths : * (الافتراضي — لسه ما اتضيّقتش)
 compatibility_date: 2026-09-03                         ← اتحرّك 03-09-2026 بعد فحص الأعلام (R12)
@@ -312,6 +335,9 @@ metafieldsSet: Value does not exist in provided choices: ["لا يرد نهائ�
   الأعلام على الكود الفعلي (القسم فوق).
 
 ### لسه مفتوحة
+
+- 🔴 **S2 (استرجاع/استبدال) موقوف** (قرار أحمد 30-11-2026): حذف منتج من أوردر عليه شحنة `Bosta_Uploaded_S2` / `custom.bosta_tracking_number_s2` **مابيلغيش الشحنة ومابيمسحش التاج ولا الرقم**، و`status_2_r_e` (مثلاً `In-Return`) بيفضل زي ما هو. لو اتقرر يتفعّل: إلغاء شحنة الدورة + مسح `_s2`/التاج + قرار في حالة `status_2_r_e`.
+- 🟡 **`Authorization` في `remove_item` على أوردر مرفوع** معتمد على `BOSTA_API_KEY` — لازم Promote بعد إضافته.
 
 - `ecommoda-html-builder` الحالية v1.1.0 بينما بصمة الواجهة v1.0.0 — الفرق كله بنود 🟡 مُستحسن (فلتر شهر محدد · فصل عمود التاريخ/الوقت · Freeze on Scroll للهيدر/التابات)، مفيش بند 🔴. تتطبّق لما الأداة تتفتح لسبب تاني — مش الآن.
 - `Build watch paths` لسه `*` الافتراضي — يستاهل تضييق لـ `index.js` + `wrangler.toml` بعد أول تحقق ناجح (§13-ب في `ecommoda-tool-migration-playbook`).
