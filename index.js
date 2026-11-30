@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════
 // §HEADER
 // EcomModa — Order Item Remover Worker
-// Version: 1.6.0
+// Version: 1.7.0
 // Tier: 1 — Shopify order editing (removes an unfulfilled line item; irreversible
 //           in the sense that Shopify keeps no "undo" — the item can only be
 //           re-added manually afterward). Never restocks — mandatory S1/reason
@@ -9,6 +9,15 @@
 // Cloudflare Worker ES Module
 // skills: ecommoda-worker-builder v3.7.1 · shopify-graphql-helper v1.0.0 ·
 //         ecommoda-order-lifecycle v1.1.0 · ecommoda-constants v3.1.0 (24-09-2026)
+//
+// CHANGELOG v1.7.0 (30-11-2026 · طلب أحمد):
+//   - 🟢 `lookup_order` بقى بيقبل التلات أنواع اللي مربع الإدخال الموحّد في الواجهة بيعرّفها
+//     بالطول: `?order=` (رقم الأوردر — زي ما كان) · `?id=` (باركود فاتورة شوبيفاي = Order ID رقمي
+//     ← `getOrderById`) · `?tracking=` (تراكينج بوسطة ← `GET /deliveries/business/{tn}` ←
+//     `businessReference` ← `findOrderByName`). باراميتر واحد بس في الطلب (أكتر = 400).
+//   - 🔴 تراكينج من غير `BOSTA_API_KEY` = 500 برسالة صريحة (مش «مش موجود»). تراكينج بوسطة ما
+//     عرفتوش أو شحنة من غير `businessReference` = 404 بسبب مكتوب. **القراءة بس** — صفر كتابة.
+//   - ⚠️ `MIN_WORKER_VERSION` في الهب → `1.7.0`: Worker أقدم بيرد 400 «اكتب رقم الأوردر» على `id`/`tracking`.
 //
 // CHANGELOG v1.6.0 (30-11-2026 · طلب أحمد):
 //   - 🔴 حذف منتج من أوردر **مرفوع على بوسطة (S1)** بقى بيلغي الشحنة ويمسح علاماتها:
@@ -70,7 +79,7 @@
 // ══════════════════════════════════════════════════════════════════
 // §CONSTANTS
 // ══════════════════════════════════════════════════════════════════
-const WORKER_VERSION = '1.6.0';
+const WORKER_VERSION = '1.7.0';
 const TOOL_NAME       = 'order_item_remover'; // ⚠️ REGISTER in ecommoda-constants §7
                                                 //    BEFORE first deploy — see README/handoff notes.
 const API_VERSION     = '2026-01';
@@ -923,11 +932,66 @@ async function updateOrderStatusMetafields(env, token, { orderGid, previousS1, d
 // ══════════════════════════════════════════════════════════════════
 // §HANDLER
 // ══════════════════════════════════════════════════════════════════
+// ─── §BOSTA::trackingToOrderName (v1.7.0) ───
+// قراءة بس: تراكينج بوسطة ← `businessReference` (= اسم الأوردر `#12345`، الهاش بيتكتب مع
+// الشحنة دايمًا — Bosta-Orders-Upload). `Authorization` = مفتاح خام بلا Bearer.
+// الرد ممكن يبقى `{ data: {...} }` أو الكائن نفسه — بنقرا الاتنين.
+async function trackingToOrderName(env, trackingNumber) {
+  if (!env.BOSTA_API_KEY || !String(env.BOSTA_API_KEY).trim())
+    return { ok: false, status: 500, error: 'الـ Worker مالوش BOSTA_API_KEY — مش هيعرف يحوّل التراكينج لأوردر (شغّل ?action=diag)' };
+  let resp, text;
+  try {
+    resp = await fetch(`${BOSTA_BASE}/deliveries/business/${encodeURIComponent(trackingNumber)}`, {
+      method: 'GET',
+      headers: { 'Authorization': env.BOSTA_API_KEY, 'Content-Type': 'application/json' },
+    });
+    text = await resp.text();
+  } catch (e) {
+    return { ok: false, status: 502, error: `فشل الاتصال ببوسطة — ${e.message}` };
+  }
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { /* نص خام */ }
+  if (resp.status === 404 || resp.status === 400)
+    return { ok: false, status: 404, error: `مفيش شحنة بالتراكينج ${trackingNumber} على بوسطة` };
+  if (!resp.ok)
+    return { ok: false, status: 502, error: `بوسطة رجّعت خطأ (HTTP ${resp.status}) — ${body?.message || text.slice(0, 120)}` };
+  const ref = String(body?.data?.businessReference ?? body?.businessReference ?? '').trim();
+  if (!ref)
+    return { ok: false, status: 404, error: `شحنة بوسطة ${trackingNumber} مالهاش رقم أوردر (businessReference فاضي)` };
+  return { ok: true, orderName: normalizeOrderName(ref) };
+}
+
 async function handleLookupOrder(request, env) {
   assertEnv(env, 'shopify');
   const url = new URL(request.url);
-  const orderName = normalizeOrderName(url.searchParams.get('order') || '');
-  if (!orderName) return badRequest('اكتب رقم الأوردر أولاً', request);
+  const orderParam    = (url.searchParams.get('order') || '').trim();
+  const idParam       = (url.searchParams.get('id') || '').trim();
+  const trackingParam = (url.searchParams.get('tracking') || '').trim();
+
+  // باراميتر واحد بس — اتنين معناها إن الواجهة ما عرفتش تحدد النوع
+  if ([orderParam, idParam, trackingParam].filter(Boolean).length > 1)
+    return badRequest('ابعت باراميتر واحد بس: order أو id أو tracking', request);
+  if (!orderParam && !idParam && !trackingParam) return badRequest('اكتب رقم الأوردر أولاً', request);
+
+  // ① Order ID رقمي (باركود فاتورة شوبيفاي) — أرقام بس
+  if (idParam) {
+    if (!/^\d{6,20}$/.test(idParam)) return badRequest('باركود الفاتورة لازم يكون أرقام بس', request);
+    const token = await getAccessToken(env);
+    const order = await getOrderById(env, token, `gid://shopify/Order/${idParam}`);
+    if (!order) return json({ ok: false, error: `مفيش أوردر بباركود الفاتورة ${idParam} على شوبيفاي` }, 404, request);
+    return json({ ok: true, order }, 200, request);
+  }
+
+  // ② تراكينج بوسطة ← اسم الأوردر ← نفس مسار الاسم
+  let orderName;
+  if (trackingParam) {
+    if (!/^\d{6,15}$/.test(trackingParam)) return badRequest('التراكينج لازم يكون أرقام بس', request);
+    const r = await trackingToOrderName(env, trackingParam);
+    if (!r.ok) return json({ ok: false, error: r.error }, r.status, request);
+    orderName = r.orderName;
+  } else {
+    orderName = normalizeOrderName(orderParam);
+  }
 
   const token = await getAccessToken(env);
   const order = await findOrderByName(env, token, orderName);
