@@ -2,11 +2,11 @@
 
 > 🗑️ **18-11-2026 — الواجهة المستقلة (`index.html`) اتحذفت بقرار أحمد.** الريبو بقى **Worker فقط**، والواجهة الوحيدة `Order-Item-Remover.html` في `Warehouse-Operations-Center`. رابط GitHub Pages القديم بيدّي `404` **بلا إعادة توجيه**، ومفيش نقطة رجوع مستقلة. ⚠️ أي ذكر تحت لـ«الواجهة المستقلة» / `index.html` / «نقطة رجوع» / «مجمّدة» بيوصف الوضع **قبل الحذف** (تاريخي) — وأي تعديل واجهة بيتعمل في الهب بس.
 
-![version](https://img.shields.io/badge/version-v1.6.0-blue)
+![version](https://img.shields.io/badge/version-v1.7.0-blue)
 
 **بتعمل إيه:** حذف منتج واحد لسه Unfulfilled بالكامل من أوردر COD غير مسدد، بدل إلغاء الأوردر كله.
 **مين بيستخدمها:** خدمة العملاء / إدارة الأوردرات
-**الإصدار:** Worker `v1.6.0` · الواجهة (الهب) `v1.83.0` · `MIN_WORKER_VERSION = 1.6.0` (في الهب: `remover.min`)
+**الإصدار:** Worker `v1.7.0` · الواجهة (الهب) `v1.84.0` · `MIN_WORKER_VERSION = 1.7.0` (في الهب: `remover.min`)
 
 ## الروابط
 
@@ -20,7 +20,7 @@
 
 | `?action=` | بيعمل إيه |
 |---|---|
-| `lookup_order` | البحث عن أوردر بالاسم + جلب منتجاته Unfulfilled |
+| `lookup_order` | البحث عن أوردر + جلب منتجاته Unfulfilled — بـ `?order=` (الاسم) أو `?id=` (باركود فاتورة شوبيفاي = Order ID رقمي) أو `?tracking=` (تراكينج بوسطة). **باراميتر واحد بس** (أكتر = `400`) — v1.7.0 |
 | `remove_item` | حذف بند من الأوردر (Order Editing API — quantity → 0، بدون استرجاع مخزون أبدًا) + تحديث `custom.manual_status` (لو الانتقال مسموح) و`custom.cancel_manual_reason`. **من v1.4.0** بيعدّي على حارس §PREFLIGHT الأول — قيمة مرفوضة = `409` و**صفر كتابة** |
 | `check_employee` / `register_pin` / `verify_employee` / `log_logout` / `get_employees` | Universal D1 Auth |
 | `get_logs` / `get_logs_count` / `get_logs_export` | سجل العمليات — فلترة server-side بقوايم (`employees` · `types` · **`results`** CSV) + `search` + **`sku`** + `dateFrom`/`dateTo` + **`sortBy`/`sortDir`** (من v1.5.0 · `LOG_SORT_COLUMNS` بقايمة بيضا). التصدير بيرجّع `cap`/`total`/`truncated` |
@@ -50,6 +50,21 @@ type  : remove_item · remove_failed · login · logout
 > `extra._unregistered = true` + UPSERT صامت في `log_value_alerts` المشترك
 > (`ecommoda-constants` §2). **مفيش رفض كتابة أبدًا.** المصدر: `log-values.json`
 > جنب `index.js` — `node check-log-values.mjs` لازم يعدّي `exit 0` قبل أي تسليم.
+
+## 🟢 البحث بـ Order ID وتراكينج بوسطة (v1.7.0 · أحمد 30-11-2026)
+
+مربع الإدخال الموحّد في الواجهة (نفس مربع «قسم التغليف») بيعرّف النوع بالطول، و`lookup_order` بقى بيقبله:
+
+| الباراميتر | الطول (الواجهة) | بيحصل إيه |
+|---|---|---|
+| `order` | ١–٧ أرقام | `findOrderByName` — زي ما كان |
+| `id` | ١٣–١٥ رقم | `getOrderById('gid://shopify/Order/<id>')` — أرقام بس (٦–٢٠) |
+| `tracking` | ٩–١٠ أرقام | `GET app.bosta.co/api/v2/deliveries/business/{tn}` ← `businessReference` ← `findOrderByName` |
+
+- 🔴 **قراءة بحتة — صفر كتابة** في المسارين الجداد. تراكينج من غير `BOSTA_API_KEY` = `500` برسالة صريحة (مش «مش موجود»)؛ تراكينج مجهول أو شحنة بلا `businessReference` = `404` بسبب مكتوب.
+- ⚠️ **الرد ممكن يبقى `{data:{…}}` أو الكائن نفسه** — بنقرا الاتنين. ⚠️ **ما اتجرّبش على بوسطة حقيقية** (اتقاس على fetch مزيّف: ١٠ حالات) — أول تراكينج حقيقي بعد النشر هو الاختبار.
+- ⚠️ شحنة الاسترجاع/الاستبدال بتشيل نفس `businessReference` (`#12345`) فهتفتح نفس الأوردر — الحذف نفسه لسه محكوم بـ S1 وحارس الأهلية.
+- 🔴 **`MIN_WORKER_VERSION` → `1.7.0`**: Worker أقدم بيرد `400 «اكتب رقم الأوردر»` على `id`/`tracking`.
 
 ## 🔴 أوردر مرفوع على بوسطة (S1) — إلغاء الشحنة ومسح العلامات (v1.6.0 · أحمد 30-11-2026)
 
@@ -281,6 +296,8 @@ metafieldsSet: Value does not exist in provided choices: ["لا يرد نهائ�
 | shopify-graphql-helper | v1.0.0 |
 | ecommoda-order-lifecycle | v1.1.0 |
 | ecommoda-constants | v3.1.0 |
+
+آخر تحديث: 30-11-2026 — 12:40 (v1.7.0)
 
 آخر مطابقة: 18-11-2026 · `index.js` v1.5.1 · الواجهة في الهب v1.75.0
 🔴 معلّقة: — لا شيء
