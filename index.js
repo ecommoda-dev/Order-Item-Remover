@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════
 // §HEADER
 // EcomModa — Order Item Remover Worker
-// Version: 1.7.0
+// Version: 1.7.1
 // Tier: 1 — Shopify order editing (removes an unfulfilled line item; irreversible
 //           in the sense that Shopify keeps no "undo" — the item can only be
 //           re-added manually afterward). Never restocks — mandatory S1/reason
@@ -9,6 +9,13 @@
 // Cloudflare Worker ES Module
 // skills: ecommoda-worker-builder v3.7.1 · shopify-graphql-helper v1.0.0 ·
 //         ecommoda-order-lifecycle v1.1.0 · ecommoda-constants v3.1.0 (24-09-2026)
+//
+// CHANGELOG v1.7.1 (10-12-2026 · طلب أحمد — بلاغ #69709):
+//   - 🟢 `Confirmed + Edit` بقت مصدر مسموح لانتقال `Pending Edit` (S1_VALID_SOURCES_FOR_PENDING_EDIT).
+//     قبل كده حذف منتج من أوردر حالته `Confirmed + Edit` كان بيحذف البند ويكتب سبب الإلغاء بس
+//     ويرجّع `warning` («الانتقال غير مسموح»). ⚠️ ده توسعة عن جدول state-machines.md §1.4
+//     (اللي بيسمح بـ Confirmed/Ready بس) — قرار أحمد، والمهارة بتتحدّث في جلسة منفصلة.
+//   - ⚠️ صفر ترفيع لـ `MIN_WORKER_VERSION`: Worker أقدم بيفضل بالسلوك القديم (تحذير معلن، مش فشل صامت).
 //
 // CHANGELOG v1.7.0 (30-11-2026 · طلب أحمد):
 //   - 🟢 `lookup_order` بقى بيقبل التلات أنواع اللي مربع الإدخال الموحّد في الواجهة بيعرّفها
@@ -79,7 +86,7 @@
 // ══════════════════════════════════════════════════════════════════
 // §CONSTANTS
 // ══════════════════════════════════════════════════════════════════
-const WORKER_VERSION = '1.7.0';
+const WORKER_VERSION = '1.7.1';
 const TOOL_NAME       = 'order_item_remover'; // ⚠️ REGISTER in ecommoda-constants §7
                                                 //    BEFORE first deploy — see README/handoff notes.
 const API_VERSION     = '2026-01';
@@ -98,9 +105,10 @@ const ALLOWED_FINANCIAL_STATUS = new Set(['PENDING']);
 // found unavailable during picking/packing" — matches this tool's purpose.
 const S1_PENDING_EDIT = 'Pending Edit';
 // Allowed SOURCE states for the Pending Edit transition (state-machines.md §1.4,
-// directly-confirmed rows — not the "inferred, ask Ahmed" ones). Re-writing the
+// directly-confirmed rows — not the "inferred, ask Ahmed" ones) + 'Confirmed + Edit'
+// (Ahmed, 10-12-2026 — extension beyond §1.4; skill update pending). Re-writing the
 // same value (already Pending Edit) is treated as a no-op, not a transition.
-const S1_VALID_SOURCES_FOR_PENDING_EDIT = new Set(['Confirmed', 'Ready', S1_PENDING_EDIT]);
+const S1_VALID_SOURCES_FOR_PENDING_EDIT = new Set(['Confirmed', 'Confirmed + Edit', 'Ready', S1_PENDING_EDIT]);
 // 🔴 القيمة دي **لازم** تكون واحدة من `choices` بتاعة تعريف
 // `custom.cancel_manual_reason` الحيّ على شوبيفاي — مش أي نص.
 // v1.4.0: كانت `'عطلان'` وهي **مش موجودة في القايمة أصلاً**، فكل حذف كان
