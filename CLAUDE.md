@@ -97,7 +97,7 @@ type  : remove_item · remove_failed · login · logout
 Bindings : DB → ecommoda-dev-logs                     ← لسه محتاج تحقق بعد الربط
 Secrets  : WORKER_SECRET · CLIENT_ID · CLIENT_SECRET · BOSTA_API_KEY ← WORKER_SECRET = قيمة مجموعة warehouse_ops (اتوحّدت واتجرّبت 05-09-2026)
 Vars     : SHOP_DOMAIN                                 ← من [vars] في wrangler.toml — بيتطبّق مع Workers Builds
-Build watch paths : * (الافتراضي — لسه ما اتضيّقتش)
+Build watch paths : index.js + wrangler.toml فقط (chips منفصلة) ← قرار أحمد 10-12-2026: مظبوطة كده على **كل** الـ Workers
 compatibility_date: 2026-09-03                         ← اتحرّك 03-09-2026 بعد فحص الأعلام (R12)
 ```
 > 🔗 **`WORKER_SECRET` مشترك — مجموعة `warehouse_ops`.** القيمة **واحدة**
@@ -357,5 +357,5 @@ metafieldsSet: Value does not exist in provided choices: ["لا يرد نهائ�
 - 🟡 **`Authorization` في `remove_item` على أوردر مرفوع** معتمد على `BOSTA_API_KEY` — لازم Promote بعد إضافته.
 
 - `ecommoda-html-builder` الحالية v1.1.0 بينما بصمة الواجهة v1.0.0 — الفرق كله بنود 🟡 مُستحسن (فلتر شهر محدد · فصل عمود التاريخ/الوقت · Freeze on Scroll للهيدر/التابات)، مفيش بند 🔴. تتطبّق لما الأداة تتفتح لسبب تاني — مش الآن.
-- `Build watch paths` لسه `*` الافتراضي — يستاهل تضييق لـ `index.js` + `wrangler.toml` بعد أول تحقق ناجح (§13-ب في `ecommoda-tool-migration-playbook`).
+- ✅ `Build watch paths` مضبوطة على `index.js` + `wrangler.toml` فقط (قرار أحمد 10-12-2026 — **كل** الـ Workers بنفس الضبط). ⚠️ ملاحظة 10-12-2026: بناء فرع غير الإنتاج (Preview) لـ`warehouse-operations-center-worker` اشتغل وفشل على commits HTML بس، بينما `main` ما بنتش — يعني الـ paths على الأرجح مابتطبّقش على بناءات الفروع غير الإنتاج. مفتوح لتحقق من الداشبورد (Settings → Builds → Branch control / Preview).
 - الأداة اتبنيت مباشرة من الصفر (§9 في `ecommoda-tool-migration-playbook`) — مفيش سحب من Cloudflare، الكود مصدره `ecommoda-worker-builder`/`ecommoda-html-builder` مباشرة.
