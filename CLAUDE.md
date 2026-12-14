@@ -2,11 +2,11 @@
 
 > 🗑️ **18-11-2026 — الواجهة المستقلة (`index.html`) اتحذفت بقرار أحمد.** الريبو بقى **Worker فقط**، والواجهة الوحيدة `Order-Item-Remover.html` في `Warehouse-Operations-Center`. رابط GitHub Pages القديم بيدّي `404` **بلا إعادة توجيه**، ومفيش نقطة رجوع مستقلة. ⚠️ أي ذكر تحت لـ«الواجهة المستقلة» / `index.html` / «نقطة رجوع» / «مجمّدة» بيوصف الوضع **قبل الحذف** (تاريخي) — وأي تعديل واجهة بيتعمل في الهب بس.
 
-![version](https://img.shields.io/badge/version-v1.7.1-blue)
+![version](https://img.shields.io/badge/version-v1.8.0-blue)
 
 **بتعمل إيه:** حذف منتج واحد لسه Unfulfilled بالكامل من أوردر COD غير مسدد، بدل إلغاء الأوردر كله.
 **مين بيستخدمها:** خدمة العملاء / إدارة الأوردرات
-**الإصدار:** Worker `v1.7.1` · الواجهة (الهب) `v1.84.0` · `MIN_WORKER_VERSION = 1.7.0` (في الهب: `remover.min`)
+**الإصدار:** Worker `v1.8.0` · الواجهة (الهب) `v1.84.0` · `MIN_WORKER_VERSION = 1.7.0` (في الهب: `remover.min`)
 
 ## الروابط
 
@@ -40,6 +40,12 @@ type  : remove_item · remove_failed · login · logout
 > `type = 'update'` (لو تحديث `custom.manual_status` اتنفذ فعليًا) — القيمتين
 > دول مسجَّلين بالفعل في `ecommoda-constants` §7 تحت "Metafields Change Log"،
 > مش خاصّين بالأداة دي.
+
+> ✅ **شكل `extra` في صف `metafields_change` (من v1.8.0 — 14-12-2026):** `{ sourceTool: 'order_item_remover', metafieldKey: 'manual_status',
+> newValue: 'Pending Edit', workerTimestamp, field: 'custom.manual_status', previousValue }` — نفس شكل `order_status`/`order_cancel`.
+> قبل v1.8.0 كان فيه `sourceTool` و`newValue` بس، من غير `metafieldKey` (المفتاح في `field = 'custom.manual_status'`)، فشرط الدمج (ب) في Rule 9
+> (`ecommoda-order-lifecycle` v1.18.0) ماكانش بيربط الصف بتوأم Flow (ديسمبر: 33 صف، 33 ليهم توأم). الصفوف القديمة اتصحّحت بـ `fix-item-remover-mfshape.sql`
+> بعد النشر وبعد Time Travel bookmark.
 
 > 🟢 **v1.5.1:** `search` و`sku` في `get_logs*` بيقبلوا **قيم متعددة بفاصلة = OR** (توكنز فلتر النص في الواجهة). قيمة واحدة بلا فاصلة = السلوك القديم.
 
@@ -291,15 +297,15 @@ metafieldsSet: Value does not exist in provided choices: ["لا يرد نهائ�
 
 | المهارة | الإصدار وقت آخر تعديل |
 |---|---|
-| ecommoda-worker-builder | v3.7.1 (الطبقة ٥ — الحارس الديناميكي لقيم اللوج، Step 7-ج) |
-| ecommoda-html-builder | v1.0.0 |
+| ecommoda-worker-builder | v4.5.0 |
+| ecommoda-html-builder | v1.0.0 (الواجهة في الهب — مش في الريبو ده) |
 | shopify-graphql-helper | v1.0.0 |
-| ecommoda-order-lifecycle | v1.1.0 |
-| ecommoda-constants | v3.1.0 |
+| ecommoda-order-lifecycle | v1.18.0 (Rule 9 — شكل صف `metafields_change`) |
+| ecommoda-constants | v6.4.0 |
 
-آخر تحديث: 10-12-2026 (v1.7.1 — `Confirmed + Edit → Pending Edit`)
+آخر تحديث: 14-12-2026 (v1.8.0 — `metafieldKey` + `workerTimestamp` في صف `metafields_change`)
 
-آخر مطابقة: 18-11-2026 · `index.js` v1.5.1 · الواجهة في الهب v1.75.0
+آخر مطابقة: 14-12-2026 · `index.js` v1.8.0 · الواجهة في الهب (الريبو Worker فقط)
 🔴 معلّقة: — لا شيء
 
 ## مسائل مفتوحة
