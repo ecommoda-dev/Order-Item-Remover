@@ -1,14 +1,17 @@
 // ══════════════════════════════════════════════════════════════════
 // §HEADER
 // EcomModa — Order Item Remover Worker
-// Version: 1.7.1
+// Version: 1.8.0
+//   v1.8.0 (14-12-2026) — شكل صف `metafields_change` موحَّد (بلاغ ORDER-PRINTER-ZONE-REASSIGN-SOURCETOOL-ISSUE §7):
+//   `extra.metafieldKey = 'manual_status'` (بدون `custom.`) + `workerTimestamp` اتضافوا جنب `sourceTool`/`newValue` اللي كانوا موجودين،
+//   فشرط الدمج (ب) في Rule 9 بقى يربط الصف بتوأم Flow (ديسمبر: 33 صف، 33 ليهم توأم). `field` فاضل. القديم: `fix-item-remover-mfshape.sql`.
 // Tier: 1 — Shopify order editing (removes an unfulfilled line item; irreversible
 //           in the sense that Shopify keeps no "undo" — the item can only be
 //           re-added manually afterward). Never restocks — mandatory S1/reason
 //           metafield side effect on every removal (28-08-2026).
 // Cloudflare Worker ES Module
-// skills: ecommoda-worker-builder v3.7.1 · shopify-graphql-helper v1.0.0 ·
-//         ecommoda-order-lifecycle v1.1.0 · ecommoda-constants v3.1.0 (24-09-2026)
+// skills: ecommoda-worker-builder v4.5.0 · shopify-graphql-helper v1.0.0 ·
+//         ecommoda-order-lifecycle v1.18.0 · ecommoda-constants v6.4.0 (14-12-2026)
 //
 // CHANGELOG v1.7.1 (10-12-2026 · طلب أحمد — بلاغ #69709):
 //   - 🟢 `Confirmed + Edit` بقت مصدر مسموح لانتقال `Pending Edit` (S1_VALID_SOURCES_FOR_PENDING_EDIT).
@@ -86,7 +89,7 @@
 // ══════════════════════════════════════════════════════════════════
 // §CONSTANTS
 // ══════════════════════════════════════════════════════════════════
-const WORKER_VERSION = '1.7.1';
+const WORKER_VERSION = '1.8.0';
 const TOOL_NAME       = 'order_item_remover'; // ⚠️ REGISTER in ecommoda-constants §7
                                                 //    BEFORE first deploy — see README/handoff notes.
 const API_VERSION     = '2026-01';
@@ -1200,9 +1203,13 @@ async function handleRemoveItem(request, env) {
           tool: 'metafields_change', type: 'update', employee,
           orderId: orderBefore.numericId, orderName: orderBefore.name,
           notes: `S1: ${orderBefore.manualStatus || '—'} → ${S1_PENDING_EDIT} (حذف منتج "${target.title}" عبر Order Item Remover)`,
+          // ⚠️ v1.8.0: `metafieldKey` (بدون `custom.`) + `workerTimestamp` في أول مستوى جنب `sourceTool`/`newValue`
+          // — نفس شكل `order_status`/`order_cancel` (Rule 9 · order-lifecycle v1.18.0). `field` فاضل للتوافق.
           extra: {
             field: 'custom.manual_status', previousValue: orderBefore.manualStatus || null,
+            metafieldKey: 'manual_status',
             newValue: S1_PENDING_EDIT, sourceTool: TOOL_NAME,
+            workerTimestamp: new Date().toISOString(),
           },
         });
       } catch (e) { /* الحذف نفسه اتسجل فعلاً — فشل السجل الثانوي ده مش حرج */ }
