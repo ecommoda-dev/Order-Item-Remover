@@ -6,7 +6,7 @@
 
 **بتعمل إيه:** حذف منتج واحد لسه Unfulfilled بالكامل من أوردر COD غير مسدد، بدل إلغاء الأوردر كله.
 **مين بيستخدمها:** خدمة العملاء / إدارة الأوردرات
-**الإصدار:** Worker `v1.8.0` · الواجهة (الهب) `v1.84.0` · `MIN_WORKER_VERSION = 1.7.0` (في الهب: `remover.min`)
+**الإصدار:** Worker `v1.10.0` · الواجهة (الهب) `v1.84.0` · `MIN_WORKER_VERSION = 1.7.0` (في الهب: `remover.min`)
 
 ## الروابط
 
@@ -23,8 +23,8 @@
 | `lookup_order` | البحث عن أوردر + جلب منتجاته Unfulfilled — بـ `?order=` (الاسم) أو `?id=` (باركود فاتورة شوبيفاي = Order ID رقمي) أو `?tracking=` (تراكينج بوسطة). **باراميتر واحد بس** (أكتر = `400`) — v1.7.0 |
 | `remove_item` | حذف بند من الأوردر (Order Editing API — quantity → 0، بدون استرجاع مخزون أبدًا) + تحديث `custom.manual_status` (لو الانتقال مسموح) و`custom.cancel_manual_reason`. **من v1.4.0** بيعدّي على حارس §PREFLIGHT الأول — قيمة مرفوضة = `409` و**صفر كتابة** |
 | `check_employee` / `register_pin` / `verify_employee` / `log_logout` / `get_employees` | Universal D1 Auth |
-| `get_logs` / `get_logs_count` / `get_logs_export` | سجل العمليات — فلترة server-side بقوايم (`employees` · `types` · **`results`** CSV) + `search` + **`sku`** + `dateFrom`/`dateTo` + **`sortBy`/`sortDir`** (من v1.5.0 · `LOG_SORT_COLUMNS` بقايمة بيضا). التصدير بيرجّع `cap`/`total`/`truncated` |
-| `diag` | فحص ذاتي: OAuth · صلاحيات write_order_edits/read_order_edits · D1 · Origin |
+| `get_logs` / `get_logs_count` / `get_logs_export` | سجل العمليات — فلترة server-side بقوايم (`employees` · `types` · **`results`** CSV) + `search` + **`sku`** + `dateFrom`/`dateTo` + **`sortBy`/`sortDir`** (من v1.5.0 · `LOG_SORT_COLUMNS` بقايمة بيضا — من v1.10.0 بـ `hasOwnProperty` وكاسر تعادل `id`؛ الافتراضي `timestamp DESC, id DESC`). `limit` 1..100 · `offset` ≥ 0 (قيمة مش رقم = الافتراضي — v1.10.0). التصدير بيرجّع `cap`/`total`/`truncated` |
+| `diag` | فحص ذاتي: OAuth · صلاحيات write_order_edits/read_order_edits · D1 · Origin — من v1.10.0 كمان (بنفس شكل الكائن) `shopifyApp` (تطبيق شوبيفاي — Custom App) · `shopifyApiVersion` (المطلوب · الفعلي) · `throttleStatus` · `queryCost` |
 | `get_config` | نسخة الـ Worker (لمقارنتها بنسخة الواجهة) |
 
 ## D1
@@ -297,15 +297,19 @@ metafieldsSet: Value does not exist in provided choices: ["لا يرد نهائ�
 
 | المهارة | الإصدار وقت آخر تعديل |
 |---|---|
-| ecommoda-worker-builder | v4.5.0 |
+| ecommoda-worker-builder | v4.6.1 |
 | ecommoda-html-builder | v1.0.0 (الواجهة في الهب — مش في الريبو ده) |
 | shopify-graphql-helper | v3.4.0 (§1B ترقية 2026-10 فقط — باقي البنود ماتراجعتش) |
 | ecommoda-order-lifecycle | v1.18.0 (Rule 9 — شكل صف `metafields_change`) |
 | ecommoda-constants | v6.5.0 (§1 API Version فقط — باقي البنود ماتراجعتش) |
 
-آخر تحديث: 27-12-2026 (v1.9.0 — Shopify Admin API `2026-01` → `2026-10`)
+آخر تحديث: 28-12-2026 (v1.10.0 — مطابقة `ecommoda-worker-builder` v4.6.1: حراسة صفحات السجل وترتيبه + حارس `WORKER_SECRET` بـ `trim` + retry لـ OAuth مع الكاش + تكلفة الاستعلام وسطري التطبيق والإصدار في `diag` — منطق الحذف ما اتلمسش)
 
-آخر مطابقة: 27-12-2026 · `index.js` v1.9.0 · الواجهة في الهب (الريبو Worker فقط)
+آخر تحديث قبله: 27-12-2026 (v1.9.0 — Shopify Admin API `2026-01` → `2026-10`)
+
+آخر مطابقة: 28-12-2026 · `index.js` v1.10.0 · الواجهة في الهب (الريبو Worker فقط)
+(`worker-builder` v4.5.0 → v4.6.1: البند الوحيد في النطاق v4.6.0 🟡 — سطري التطبيق والإصدار في `diag`؛ ومعاه
+بنود 🟡 قديمة كانت ناقصة: OAuth retry · `extensions.cost` · حراسة `parseInt` · `check-log-values.mjs` v3.2.)
 🔴 معلّقة: — لا شيء
 
 ## مسائل مفتوحة
