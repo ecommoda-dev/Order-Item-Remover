@@ -155,7 +155,7 @@ compatibility_date: 2026-09-03                         ← اتحرّك 03-09-20
 
 - تشتغل بس على أوردرات `displayFinancialStatus = PENDING` (COD غير متسدد). الأوردرات المتسددة أونلاين ممنوع الحذف منها من هنا — قرار أحمد 26-08-2026، لا استرجاع تلقائي مطبَّق.
 - بس البنود اللي كميتها كلها Unfulfilled (مفيش أي جزء اتشحن) قابلة للحذف الكامل.
-- الحذف عبر `orderEditSetQuantity(quantity: 0)` — مفيش mutation مباشرة لحذف بند في Shopify (مؤكَّد ضد سكيما 2026-01 الحية).
+- الحذف عبر `orderEditSetQuantity(quantity: 0)` — مفيش mutation مباشرة لحذف بند في Shopify (مؤكَّد ضد سكيما 2026-01 الحية، واتفحص تاني على 2026-10 يوم 27-12-2026).
 - محتاج صلاحية `write_order_edits` + `read_order_edits` — **مختلفة عن** `write_orders` العادية. استخدم `?action=diag` للتأكد.
 - الحذف مش بيرجع تلقائيًا — لو غلط، المنتج يتضاف يدويًا من شوبيفاي.
 - **استرجاع المخزون معطّل دائمًا وغير قابل للتعديل** — قرار أحمد 28-08-2026: المخزن بيستخدم الأداة دي بس لما المنتج يكون فعليًا غير متوفر بالمخزن. `restock: false` مفروضة من الواجهة (شيك بوكس مقفول) **و**من الـ Worker (دفاع مزدوج — أي قيمة من العميل بتتجاهل).
@@ -299,13 +299,13 @@ metafieldsSet: Value does not exist in provided choices: ["لا يرد نهائ�
 |---|---|
 | ecommoda-worker-builder | v4.5.0 |
 | ecommoda-html-builder | v1.0.0 (الواجهة في الهب — مش في الريبو ده) |
-| shopify-graphql-helper | v1.0.0 |
+| shopify-graphql-helper | v3.4.0 (§1B ترقية 2026-10 فقط — باقي البنود ماتراجعتش) |
 | ecommoda-order-lifecycle | v1.18.0 (Rule 9 — شكل صف `metafields_change`) |
-| ecommoda-constants | v6.4.0 |
+| ecommoda-constants | v6.5.0 (§1 API Version فقط — باقي البنود ماتراجعتش) |
 
-آخر تحديث: 14-12-2026 (v1.8.0 — `metafieldKey` + `workerTimestamp` في صف `metafields_change`)
+آخر تحديث: 27-12-2026 (v1.9.0 — Shopify Admin API `2026-01` → `2026-10`)
 
-آخر مطابقة: 14-12-2026 · `index.js` v1.8.0 · الواجهة في الهب (الريبو Worker فقط)
+آخر مطابقة: 27-12-2026 · `index.js` v1.9.0 · الواجهة في الهب (الريبو Worker فقط)
 🔴 معلّقة: — لا شيء
 
 ## مسائل مفتوحة

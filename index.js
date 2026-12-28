@@ -1,7 +1,11 @@
 // ══════════════════════════════════════════════════════════════════
 // §HEADER
 // EcomModa — Order Item Remover Worker
-// Version: 1.8.0
+// Version: 1.9.0
+//   v1.9.0 (27-12-2026) — ترقية Shopify Admin API من 2026-01 لـ 2026-10 (`ecommoda-constants` §1 ·
+//   `shopify-graphql-helper` v3.4.0 §1B). API_VERSION بس — 11 مستند GraphQL اتفحصوا على سكيما 2026-10 وكلهم
+//   سليمين. مفيش gate على `displayFulfillmentStatus` (الأهلية = cancelledAt/closed/financial + `unfulfilledQuantity`
+//   لكل بند) — فأوردر اتشالت كل بنوده وبقى FULFILLMENT_NOT_REQUIRED مش بيكسر حاجة هنا.
 //   v1.8.0 (14-12-2026) — شكل صف `metafields_change` موحَّد (بلاغ ORDER-PRINTER-ZONE-REASSIGN-SOURCETOOL-ISSUE §7):
 //   `extra.metafieldKey = 'manual_status'` (بدون `custom.`) + `workerTimestamp` اتضافوا جنب `sourceTool`/`newValue` اللي كانوا موجودين،
 //   فشرط الدمج (ب) في Rule 9 بقى يربط الصف بتوأم Flow (ديسمبر: 33 صف، 33 ليهم توأم). `field` فاضل. القديم: `fix-item-remover-mfshape.sql`.
@@ -10,8 +14,8 @@
 //           re-added manually afterward). Never restocks — mandatory S1/reason
 //           metafield side effect on every removal (28-08-2026).
 // Cloudflare Worker ES Module
-// skills: ecommoda-worker-builder v4.5.0 · shopify-graphql-helper v1.0.0 ·
-//         ecommoda-order-lifecycle v1.18.0 · ecommoda-constants v6.4.0 (14-12-2026)
+// skills: ecommoda-worker-builder v4.5.0 · shopify-graphql-helper v3.4.0 ·
+//         ecommoda-order-lifecycle v1.18.0 · ecommoda-constants v6.5.0 (27-12-2026)
 //
 // CHANGELOG v1.7.1 (10-12-2026 · طلب أحمد — بلاغ #69709):
 //   - 🟢 `Confirmed + Edit` بقت مصدر مسموح لانتقال `Pending Edit` (S1_VALID_SOURCES_FOR_PENDING_EDIT).
@@ -89,10 +93,10 @@
 // ══════════════════════════════════════════════════════════════════
 // §CONSTANTS
 // ══════════════════════════════════════════════════════════════════
-const WORKER_VERSION = '1.8.0';
+const WORKER_VERSION = '1.9.0';
 const TOOL_NAME       = 'order_item_remover'; // ⚠️ REGISTER in ecommoda-constants §7
                                                 //    BEFORE first deploy — see README/handoff notes.
-const API_VERSION     = '2026-01';
+const API_VERSION     = '2026-10';
 
 // Only orders that are still fully unpaid (COD not yet captured) may have an
 // item removed by this tool — Ahmed's explicit decision (26-08-2026): online
@@ -717,7 +721,7 @@ async function getOrderById(env, token, orderId) {
 // ─── §SHOPIFY::removeLineItem ───
 // Order Editing API flow — orderEditBegin → orderEditSetQuantity(0) → orderEditCommit.
 // There is NO direct "remove line item" mutation (confirmed against the live
-// 2026-01 schema + shopify.dev docs, 26-08-2026) — quantity:0 is the documented way.
+// 2026-01 schema + shopify.dev docs, 26-08-2026; re-validated on 2026-10, 27-12-2026) — quantity:0 is the documented way.
 // Requires scopes write_order_edits + read_order_edits (NOT write_orders).
 async function removeLineItem(env, token, { orderGid, lineItemGid, restock, notifyCustomer, staffNote }) {
   const actions = [];
