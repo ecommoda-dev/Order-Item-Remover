@@ -298,7 +298,7 @@ metafieldsSet: Value does not exist in provided choices: ["لا يرد نهائ�
 | المهارة | الإصدار وقت آخر تعديل |
 |---|---|
 | ecommoda-worker-builder | v4.6.1 |
-| ecommoda-html-builder | v1.0.0 (الواجهة في الهب — مش في الريبو ده) |
+| ecommoda-html-builder | **v10.7.0** (الواجهة في الهب — `Order-Item-Remover.html` · هب v1.119.0 · 28-12-2026) |
 | shopify-graphql-helper | v3.4.0 (§1B ترقية 2026-10 فقط — باقي البنود ماتراجعتش) |
 | ecommoda-order-lifecycle | v1.18.0 (Rule 9 — شكل صف `metafields_change`) |
 | ecommoda-constants | v6.5.0 (§1 API Version فقط — باقي البنود ماتراجعتش) |
@@ -366,6 +366,6 @@ metafieldsSet: Value does not exist in provided choices: ["لا يرد نهائ�
 - 🔴 **S2 (استرجاع/استبدال) موقوف** (قرار أحمد 30-11-2026): حذف منتج من أوردر عليه شحنة `Bosta_Uploaded_S2` / `custom.bosta_tracking_number_s2` **مابيلغيش الشحنة ومابيمسحش التاج ولا الرقم**، و`status_2_r_e` (مثلاً `In-Return`) بيفضل زي ما هو. لو اتقرر يتفعّل: إلغاء شحنة الدورة + مسح `_s2`/التاج + قرار في حالة `status_2_r_e`.
 - 🟡 **`Authorization` في `remove_item` على أوردر مرفوع** معتمد على `BOSTA_API_KEY` — لازم Promote بعد إضافته.
 
-- `ecommoda-html-builder` الحالية v1.1.0 بينما بصمة الواجهة v1.0.0 — الفرق كله بنود 🟡 مُستحسن (فلتر شهر محدد · فصل عمود التاريخ/الوقت · Freeze on Scroll للهيدر/التابات)، مفيش بند 🔴. تتطبّق لما الأداة تتفتح لسبب تاني — مش الآن.
+- ✅ 28-12-2026 (هب v1.119.0): الواجهة على `ecommoda-html-builder` v10.7.0 — تاب السجل على `EcoTable` (`mode:'server'`) بنفس باراميترات `logParamsFrom` ومفاتيح `LOG_SORT_COLUMNS`. صفر تعديل Worker ولا `min`، ومسار الحذف ما اتلمسش.
 - ✅ `Build watch paths` مضبوطة على `index.js` + `wrangler.toml` فقط (قرار أحمد 10-12-2026 — **كل** الـ Workers بنفس الضبط). ⚠️ ملاحظة 10-12-2026: بناء فرع غير الإنتاج (Preview) لـ`warehouse-operations-center-worker` اشتغل وفشل على commits HTML بس، بينما `main` ما بنتش — يعني الـ paths على الأرجح مابتطبّقش على بناءات الفروع غير الإنتاج. ✅ اتأكّد 10-12-2026: السبب تاب **Previews Base** (`*` + `wrangler preview` بدون `previews` block للـ D1) — راجع `Warehouse-Operations-Center/CLAUDE.md` ملاحظة 10-12-2026؛ الحل من الداشبورد (تعطيل Preview builds أو ضبط paths).
 - الأداة اتبنيت مباشرة من الصفر (§9 في `ecommoda-tool-migration-playbook`) — مفيش سحب من Cloudflare، الكود مصدره `ecommoda-worker-builder`/`ecommoda-html-builder` مباشرة.
